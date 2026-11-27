@@ -1,0 +1,69 @@
+server {
+    listen {{CF_PORT}} ssl http2;
+    listen [::]:{{CF_PORT}} ssl http2;
+
+    server_name {{DOMAIN}};
+
+    ssl_certificate {{CERT_FULLCHAIN}};
+    ssl_certificate_key {{CERT_PRIVKEY}};
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:SUBSSL:10m;
+    ssl_session_timeout 10m;
+
+    add_header X-Robots-Tag "noindex, nofollow" always;
+
+    location ^~ /sub/ {
+        proxy_pass http://127.0.0.1:{{LISTEN_PORT}};
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header User-Agent $http_user_agent;
+    }
+
+    location = {{ADMIN_PATH}} {
+        return 302 {{ADMIN_PATH}}/;
+    }
+
+    location = {{ADMIN_PATH}}/api/login {
+        limit_req zone=sub_admin_login burst=5 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:{{LISTEN_PORT}};
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location ^~ {{ADMIN_PATH}}/ {
+        proxy_pass http://127.0.0.1:{{LISTEN_PORT}};
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location = {{WS_PATH}} {
+        if ($http_upgrade != "websocket") {
+            return 404;
+        }
+        proxy_pass http://127.0.0.1:{{WS_PORT}};
+        proxy_http_version 1.1;
+        proxy_redirect off;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location / {
+        return 404;
+    }
+}

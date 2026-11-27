@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="admin-base" content="__ADMIN_BASE__" />
+  <title>多用户订阅与用量控制台</title>
+  <link rel="stylesheet" href="__ADMIN_BASE__/assets/styles.css" />
+</head>
+<body>
+  <div id="loginView" class="container hidden">
+    <div class="card login-box">
+      <h2>节点与多用户管理后台</h2>
+      <p style="color:var(--muted);font-size:13px;margin:6px 0 14px;">输入管理员密码登录，查看实时用量并管理朋友订阅。</p>
+      <form id="loginForm">
+        <label class="field" for="loginPassword">管理密码</label>
+        <input id="loginPassword" type="password" autocomplete="current-password" required placeholder="输入密码" />
+        <div id="loginError" class="err-text hidden"></div>
+        <button class="btn-primary" style="width:100%;margin-top:14px;" type="submit">登录</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="appView" class="container hidden">
+    <div class="topbar">
+      <div class="title-wrap">
+        <h2 id="profileTitle">Oracle-JP 多用户管控</h2>
+        <small id="statusSubtitle" class="num">加载中...</small>
+      </div>
+      <div class="actions-row">
+        <button id="btnRefresh" class="btn-sm" type="button">刷新</button>
+        <button id="btnConns" class="btn-sm" type="button">活跃连接</button>
+        <button id="btnPasswd" class="btn-sm" type="button">改密码</button>
+        <button id="btnLogout" class="btn-sm" type="button">退出</button>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="stat-label">本人使用（主账号）</div>
+        <div class="stat-val num" id="ownerTotalVal">0 B</div>
+        <div class="stat-sub num" id="ownerSubVal">今日 0 B · 活跃时长 0m · 0 连接</div>
+      </div>
+      <div class="card">
+        <div class="stat-label">全部朋友使用（<span id="friendCountVal">0</span> 人）</div>
+        <div class="stat-val num" id="friendsTotalVal">0 B</div>
+        <div class="stat-sub num" id="friendsSubVal">今日 0 B · 活跃时长 0m · 0 在线</div>
+      </div>
+    </div>
+
+    <div class="card" style="padding:12px 16px;">
+      <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);">
+        <span class="num" id="splitLabelOwner">本人 0%</span>
+        <span class="num" id="splitLabelFriend">朋友 0%</span>
+      </div>
+      <div class="split-bar">
+        <div id="splitOwnerBar" class="split-owner" style="width:50%;"></div>
+        <div id="splitFriendBar" class="split-friend" style="width:50%;"></div>
+      </div>
+      <div class="stat-sub num" id="cfCacheInfo">Cloudflare 优选缓存: 检查中...</div>
+    </div>
+
+    <div id="usersList"></div>
+
+    <div class="card">
+      <details>
+        <summary style="cursor:pointer;font-size:14px;font-weight:500;">近期管理与自动停用记录</summary>
+        <div id="auditList" style="margin-top:10px;"></div>
+      </details>
+    </div>
+
+    <button id="btnAddFriend" class="btn-primary fab-add" type="button">+ 新建朋友订阅</button>
+  </div>
+
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div class="modal" id="modalBox"></div>
+  </div>
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="__ADMIN_BASE__/assets/app.js" defer></script>
+</body>
+</html>

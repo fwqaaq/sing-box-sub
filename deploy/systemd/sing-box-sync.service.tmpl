@@ -1,0 +1,20 @@
+[Unit]
+Description=Controlled sing-box multi-user config sync worker
+Before=sing-box-sub.service
+After=network.target
+
+[Service]
+Type=simple
+User=root
+Group={{SERVICE_USER}}
+RuntimeDirectory=sing-box-sync
+RuntimeDirectoryMode=0750
+WorkingDirectory={{INSTALL_DIR}}
+Environment=META_PATH={{INSTALL_DIR}}/meta.json
+Environment=SYNC_SOCKET_PATH=/run/sing-box-sync/sync.sock
+ExecStart=/usr/bin/python3 -B {{INSTALL_DIR}}/backend/singbox_sync.py --daemon
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=multi-user.target

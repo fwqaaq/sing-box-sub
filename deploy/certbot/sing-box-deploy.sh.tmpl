@@ -1,0 +1,14 @@
+#!/bin/bash
+set -euo pipefail
+mkdir -p /etc/sing-box/certs
+cp /etc/letsencrypt/live/{{DOMAIN}}/fullchain.pem /etc/sing-box/certs/fullchain.pem
+cp /etc/letsencrypt/live/{{DOMAIN}}/privkey.pem /etc/sing-box/certs/privkey.pem
+chown -R sing-box:sing-box /etc/sing-box/certs
+chmod 700 /etc/sing-box/certs
+chmod 600 /etc/sing-box/certs/fullchain.pem /etc/sing-box/certs/privkey.pem
+if systemctl is-active --quiet sing-box; then
+  systemctl reload sing-box || systemctl restart sing-box
+fi
+if systemctl is-active --quiet nginx; then
+  systemctl reload nginx
+fi

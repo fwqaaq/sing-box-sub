@@ -1,0 +1,9 @@
+meta.json
+cf_ips_cache.json
+data/
+__pycache__/
+*.pyc
+*.pyo
+.env
+*.bak
+.pytest_cache/

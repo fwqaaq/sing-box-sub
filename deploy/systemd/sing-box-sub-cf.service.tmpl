@@ -1,0 +1,19 @@
+[Unit]
+Description=Refresh validated Cloudflare preferred IPs for sing-box-sub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{SERVICE_USER}}
+Group={{SERVICE_USER}}
+SupplementaryGroups=sing-box
+WorkingDirectory={{INSTALL_DIR}}
+Environment=META_PATH={{INSTALL_DIR}}/meta.json
+Environment=CF_CACHE_PATH={{INSTALL_DIR}}/data/cf_ips_cache.json
+ExecStart=/usr/bin/python3 -B {{INSTALL_DIR}}/backend/update_cf_ips.py
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadOnlyPaths=/etc/sing-box {{INSTALL_DIR}}
+ReadWritePaths={{INSTALL_DIR}}/data

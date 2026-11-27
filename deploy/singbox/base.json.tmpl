@@ -1,0 +1,131 @@
+{
+  "log": {
+    "disabled": false,
+    "level": "info",
+    "timestamp": true
+  },
+  "inbounds": [
+    {
+      "type": "vless",
+      "tag": "vless-reality-in",
+      "listen": "::",
+      "listen_port": {{REALITY_PORT}},
+      "users": [],
+      "tls": {
+        "enabled": true,
+        "server_name": "{{REALITY_SNI}}",
+        "reality": {
+          "enabled": true,
+          "handshake": {
+            "server": "{{REALITY_SNI}}",
+            "server_port": 443
+          },
+          "private_key": "{{REALITY_PRIVATE_KEY}}",
+          "short_id": [
+            "{{REALITY_SHORT_ID}}"
+          ]
+        }
+      }
+    },
+    {
+      "type": "hysteria2",
+      "tag": "hy2-in",
+      "listen": "::",
+      "listen_port": {{REALITY_PORT}},
+      "up_mbps": 500,
+      "down_mbps": 500,
+      "users": [],
+      "obfs": {
+        "type": "salamander",
+        "password": "{{HY2_OBFS_PASSWORD}}"
+      },
+      "masquerade": {
+        "type": "proxy",
+        "url": "https://www.bing.com",
+        "rewrite_host": true
+      },
+      "tls": {
+        "enabled": true,
+        "server_name": "{{DOMAIN}}",
+        "certificate_path": "/etc/sing-box/certs/fullchain.pem",
+        "key_path": "/etc/sing-box/certs/privkey.pem"
+      }
+    },
+    {
+      "type": "anytls",
+      "tag": "anytls-in",
+      "listen": "::",
+      "listen_port": {{ANYTLS_PORT}},
+      "users": [],
+      "tls": {
+        "enabled": true,
+        "server_name": "{{DOMAIN}}",
+        "certificate_path": "/etc/sing-box/certs/fullchain.pem",
+        "key_path": "/etc/sing-box/certs/privkey.pem"
+      }
+    },
+    {
+      "type": "vless",
+      "tag": "vless-ws-in",
+      "listen": "127.0.0.1",
+      "listen_port": {{WS_PORT}},
+      "users": [],
+      "transport": {
+        "type": "ws",
+        "path": "{{WS_PATH}}"
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "action": "sniff"
+      },
+      {
+        "action": "resolve",
+        "strategy": "ipv4_only"
+      },
+      {
+        "ip_is_private": true,
+        "action": "reject"
+      },
+      {
+        "rule_set": "geoip-private",
+        "action": "reject"
+      },
+      {
+        "protocol": "bittorrent",
+        "action": "reject"
+      },
+      {
+        "rule_set": "geosite-category-ads-all",
+        "action": "reject"
+      }
+    ],
+    "rule_set": [
+      {
+        "tag": "geoip-private",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/private.srs",
+        "download_detour": "direct",
+        "update_interval": "1d"
+      },
+      {
+        "tag": "geosite-category-ads-all",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ads-all.srs",
+        "download_detour": "direct",
+        "update_interval": "1d"
+      }
+    ],
+    "final": "direct"
+  }
+}
