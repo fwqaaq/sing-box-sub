@@ -21,6 +21,7 @@
 <p>
   <a href="#features">✨ 核心特性</a> ·
   <a href="#protocols">📡 协议与客户端</a> ·
+  <a href="#cloudflare">☁️ Cloudflare 接入</a> ·
   <a href="#console">🖥️ 控制台预览</a> ·
   <a href="#architecture">🧭 系统架构</a> ·
   <a href="#deploy">🚀 一键部署</a> ·
@@ -113,6 +114,11 @@ subctl user rotate 小明              # 轮换订阅 Token 与全部节点密�
 subctl user delete 小明              # 永久删除该朋友记录并踢断连接
 subctl passwd                        # 修改 Web 管理后台登录密码
 subctl sync                          # 手动触发 SQLite 状态热同步到 /etc/sing-box/config.json
+
+# 服务健康与日志排查
+sudo systemctl status sing-box sing-box-sync sing-box-sub sing-box-sub-cf.timer nginx --no-pager
+sudo sing-box check -c /etc/sing-box/config.json
+sudo journalctl -u sing-box-sub -n 30 --no-pager
 ```
 
 </details>
@@ -178,9 +184,55 @@ sing-box-sub/
 ├── scripts/                  # install.sh / uninstall.sh / test-all.sh / test-install-docker.sh
 ├── tests/                    # 单元测试、HTTP 安全集成测试与 Ubuntu 22.04 Docker E2E 环境
 ├── meta.example.json         # 非敏感服务端配置示例
-├── DEPLOY_NOTES.md           # 详细运维与排障记录
 └── LICENSE                   # MIT License
 ```
+
+</details>
+
+---
+
+<a id="cloudflare"></a>
+
+## ☁️ Cloudflare CDN 接入与自动优选机制
+
+### 1. 流量分工：只有 `VLESS + WS + TLS` 走 CF，其余三协议全部直连
+
+在本项目中，Cloudflare **仅代理 `vless-ws` 节点以及 `:8443` 上的 `/sub/` 订阅、`/admin/` 控制台**；另外三个协议（`AnyTLS`、Hysteria2、`VLESS+REALITY`）在生成订阅时**直接填入服务器 `public_ip`**，不经过 Cloudflare，因此域名开启 CF 代理（橙色云朵）**不会影响任何直连协议**。
+
+```mermaid
+flowchart LR
+    Client["客户端<br/>连接优选 CF IP:8443<br/>SNI & Host = cf_domain"] -->|"VLESS + WS + TLS"| CF["Cloudflare CDN 边缘<br/>(橙云 Proxied · WS 启用)"]
+    CF -->|"HTTPS 回源 :8443"| Nginx["VPS Nginx :8443<br/>TLS 终结 · 非 WS 返 404"]
+    Nginx -->|"HTTP/1.1 Upgrade"| Core["sing-box 127.0.0.1:18444<br/>vless-ws-in (明文 WS)"]
+    Client -.->|"直连 VPS public_ip<br/>:443 / :8444"| DirectCore["AnyTLS · Hysteria2 · REALITY<br/>完全不经过 Cloudflare"]
+```
+
+### 2. Cloudflare 控制台必配清单
+
+| 配置项 | 必须设置 | 说明与原因 |
+| :--- | :--- | :--- |
+| **DNS 记录（A 记录）** | **已代理（橙色云朵 / Proxied）** | 将 `domain`（如 `api.example.com`）指向 VPS 公网 IPv4 并开启代理；若仅 DNS（灰云），优选出来的 CF Anycast IP 无法识别你域名的路由，WS `101` 握手会全部失败 |
+| **SSL/TLS 加密模式** | **`Full (strict)`**（完全严格） | 源站 Nginx `:8443` 启用了完整 HTTPS 与 Let's Encrypt 证书；切勿设为 `Flexible`，否则回源协议不匹配会导致循环重定向或断连 |
+| **Network $\rightarrow$ WebSockets** | **开启（ON）** | `vless-ws` 依赖标准 WebSocket Upgrade（新域名默认开启，请勿手动关闭） |
+| **回源端口（默认 `8443`）** | 默认无需改动 | Cloudflare Proxy 原生支持的 HTTPS 端口仅有 `443, 2053, 2083, 2087, 2096, 8443`；项目默认选 `8443` 既能直接过 CDN，又能避开与 VPS 原有 80/443 网站冲突 |
+
+> [!WARNING]
+> **首次签发 Certbot 证书避坑**：[install.sh](scripts/install.sh) 通过 80 端口执行 Let's Encrypt HTTP-01 验证。如果部署前已经开启 CF 橙色云朵，请先确认 Cloudflare 的 **SSL/TLS $\rightarrow$ Edge Certificates $\rightarrow$ Always Use HTTPS（始终使用 HTTPS）为关闭状态**（或先以灰云签出证书后再切回橙云），否则 80 端口验证请求会被 CF 301 重定向，导致证书申请失败。
+
+<details>
+<summary>展开查看：使用 Origin Rule 改用 443 端口 & 优选 IP 防投毒校验原理</summary>
+
+1. **可选：通过 Origin Rule 让客户端走 `443` 端口出站**（适合屏蔽非标端口 `8443` 的网络）：
+   - 保持源站 Nginx 监听 `8443` 不变，在 Cloudflare 后台 **Rules $\rightarrow$ Origin Rules** 新增规则：
+     - 匹配条件：`Hostname equals <你的域名>`
+     - 操作：**Destination Port（目标端口）重写为 `8443`**
+   - 客户端拉取订阅时附加 `?cf_port=443`（例如 `https://<你的域名>/sub/<Token>?cf_port=443`），CF 边缘会在 `443` 端口接管连接并自动回源至源站 `8443`。
+2. **每 30 分钟自动优选与双层防投毒校验（[update_cf_ips.py](backend/update_cf_ips.py)）**：
+   - `sing-box-sub-cf.timer` 开机 `2min` 后运行一次，随后每 `30min` 刷新缓存至 `data/cf_ips_cache.json`：
+     1. **官方 CIDR 白名单**：拉取 `https://www.cloudflare.com/ips-v4`（失败回退内置 15 条官方 IPv4 CIDR）；
+     2. **三网优选双源**：优先请求 HostMonit API（`CT` 电信 / `CU` 联通 / `CM` 移动），失败自动回退 `addressesapi.090227.xyz/CloudFlareYes`；
+     3. **过滤 + 真连接实测**：先剔除不属于官方 CF CIDR 的候选 IP 防止 API 投毒，再用本机对每个 `(候选 IP, cf_port)` 发起真实 TLS（校验 `cf_domain` 证书/SNI）与 WS Upgrade 请求，**仅保留返回 `HTTP/1.1 101` 的节点**；
+     4. **动态渲染与兜底**：订阅默认按 `?isp=ct|cu|cm|all` 取最多 3 个优选 IP，并在末尾始终附带域名直连节点 `Oracle-VLESS-CF` 兜底；sing-box 客户端还会自动生成 `cf-auto` 测速组。
 
 </details>
 
@@ -191,7 +243,7 @@ sing-box-sub/
 ## 🚀 一键部署与幂等升级
 
 > [!IMPORTANT]
-> **前置条件**：请先将域名（示例 `api.example.com`）解析至服务器公网 IPv4，并在云厂商安全组放行 `TCP 80, 443, 8443, 8444` 与 `UDP 443, 20000-40000`。
+> **前置条件**：请先按 [☁️ Cloudflare 接入](#cloudflare) 完成域名解析（开启橙色云朵 + `Full (strict)`，且首装暂关 `Always Use HTTPS`），并在云厂商安全组放行 `TCP 80, 443, 8443, 8444` 与 `UDP 443, 20000-40000`。
 
 ### 1. 交互式全自动安装
 
@@ -315,12 +367,11 @@ sudo ./scripts/uninstall.sh --purge  # 连同数据库、密钥与配置一并�
 ## 🔒 安全设计与相关文档
 
 > [!CAUTION]
-> 运行后生成的 `meta.json`、`data/`（含 `sub.db`）和 `cf_ips_cache.json` 均已加入 `.gitignore`，请勿将其上传或提交至任何公开代码仓库。
+> 运行后生成的 `meta.json`、`data/`（含 `sub.db`）、`cf_ips_cache.json` 均已加入 `.gitignore`，请勿将其上传或提交至任何公开代码仓库。
 
 1. **订阅隐蔽与防枚举**：未知、过期、超流量或已停用的订阅 Token 一律返回 HTTP `404`，Nginx 根路径 `/` 与未匹配路径同样返回 `404`。
 2. **后台鉴权与防爆破**：管理员密码使用 `scrypt` 加盐哈希存储在 SQLite，登录 Cookie 带 `HttpOnly; SameSite=Strict; Secure`，所有写接口校验 `X-CSRF-Token`，并受应用层 5 次失败锁 300s + Nginx `limit_req` 双重保护。
 3. **特权最小化边界**：面向公网流量的 `sing-box-sub` 仅以普通用户运行（受 `NoNewPrivileges=true` 限制），只有受控的 `sing-box-sync` 通过受限 Unix Socket 执行 `sing-box check` 并更新核心配置。
 
 - ⚙️ 示例配置模板：[meta.example.json](meta.example.json)
-- 🗒️ 服务端详细运维与排障记录：[DEPLOY_NOTES.md](DEPLOY_NOTES.md)
 - 📄 开源协议：[MIT License](LICENSE)

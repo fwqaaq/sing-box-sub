@@ -372,7 +372,7 @@ from pathlib import Path
 
 src = Path(sys.argv[1])
 dst = Path(sys.argv[2])
-for rel in ("README.md", "DEPLOY_NOTES.md", ".gitignore", "meta.example.json", "install.sh"):
+for rel in ("README.md", ".gitignore", "meta.example.json", "install.sh"):
     s = src / rel
     if s.exists():
         shutil.copy2(s, dst / rel)
