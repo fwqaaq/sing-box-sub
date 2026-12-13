@@ -123,7 +123,20 @@ sudo journalctl -u sing-box-sub -n 30 --no-pager
 
 </details>
 
+### 3. 可选：VPN Gate 日韩家宽网关
+
+加 `--with-vpngate` 后，安装脚本会额外部署家宽网关容器（需 Docker 与 `/dev/net/tun`，缺 Docker 时自动 apt 安装）：
+
+```bash
+sudo ./install.sh --with-vpngate --domain api.example.com --email admin@example.com
+# 已装好的实例也可单独补装/刷新网关：
+sudo ./scripts/install-vpngate.sh
+```
+
+网关把 VPN Gate 公开志愿者节点收割成日韩家宽池（每 30 分钟测活换班），订阅同链接多出「日韩家宽-自动池 / 日本家宽-钉死 / 韩国家宽-钉死」三个节点，网关端口只听 `127.0.0.1`、不对公网开放，管理后台首页有状态卡。原理、配置与回滚见 [docs/vpngate-gateway.md](docs/vpngate-gateway.md)，收割脚本 vendored 自 [vpngate-auto-sub](https://github.com/erick-hj010/vpngate-auto-sub)（MIT，见 `gateway/LICENSE.upstream`）。
+
 ---
+
 
 <a id="architecture"></a>
 
@@ -303,6 +316,7 @@ sudo ./install.sh --non-interactive \
 | `--skip-firewall` | 跳过 `sysctl` 与 `iptables` | 关闭 |
 | `--no-cf-refresh` | 安装时不立即联网刷新优选 IP | 关闭 |
 | `--dry-run` | 预检与模板渲染演练（不修改系统） | 关闭 |
+| `--with-vpngate` | 同时部署 VPN Gate 日韩家宽网关（Docker，见下） | 关闭 |
 
 **卸载脚本**：
 ```bash

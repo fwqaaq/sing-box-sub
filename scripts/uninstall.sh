@@ -32,6 +32,10 @@ for unit in sing-box-sub.service sing-box-sync.service sing-box-sub-cf.timer sin
   systemctl disable --now "$unit" >/dev/null 2>&1 || true
   rm -f "/etc/systemd/system/$unit"
 done
+if command -v docker >/dev/null 2>&1; then
+  docker rm -f vpngate-gw >/dev/null 2>&1 || true
+fi
+
 systemctl daemon-reload || true
 
 rm -f /usr/local/bin/subctl

@@ -160,6 +160,41 @@ class InstallerAndCLITests(unittest.TestCase):
         self.assertIn("DRY_RUN_OK", res.stdout)
         self.assertIn("cf_port=443", res.stdout)
 
+    def test_install_dry_run_with_vpngate_flag(self) -> None:
+        res = subprocess.run(
+            [
+                "bash", str(ROOT_DIR / "install.sh"),
+                "--dry-run", "--non-interactive", "--with-vpngate",
+                "--domain", "sub.example.com", "--public-ip", "198.51.100.5",
+            ],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("with_vpngate=1", res.stdout)
+
+    def test_install_vpngate_dry_run(self) -> None:
+        res = subprocess.run(
+            [
+                "bash", str(ROOT_DIR / "scripts/install-vpngate.sh"),
+                "--dry-run", "--install-dir", str(self.tmpdir),
+                "--public-ip", "198.51.100.5", "--service-user", "ubuntu",
+            ],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("DRY_RUN_OK vpngate", res.stdout)
+        self.assertIn("runtime=", res.stdout)
+
+    def test_gateway_assets_present(self) -> None:
+        for rel in (
+            "gateway/Dockerfile", "gateway/entrypoint.sh", "gateway/docker-compose.yml",
+            "gateway/scripts/harvest.py", "gateway/scripts/build_clash.py",
+            "gateway/LICENSE.upstream", "scripts/install-vpngate.sh",
+        ):
+            self.assertTrue((ROOT_DIR / rel).is_file(), rel)
+        compose = (ROOT_DIR / "gateway/docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("127.0.0.1:2053:2053", compose)
+
 
 if __name__ == "__main__":
     unittest.main()

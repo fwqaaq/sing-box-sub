@@ -22,5 +22,29 @@
   "service_user": "ubuntu",
   "adblock": true,
   "server_adblock": true,
-  "ruleset_cdn": "raw"
+  "ruleset_cdn": "raw",
+  "vpngate_gateway": {
+    "enabled": false,
+    "allowed_slugs": [
+      "u_owner"
+    ],
+    "status_dir": "/opt/sing-box-sub/data/vpngate-gw/data",
+    "entries": [
+      {
+        "tag": "jp_auto",
+        "port": 2053,
+        "password_file": "/opt/sing-box-sub/data/vpngate-gw/secrets/jp_auto.txt"
+      },
+      {
+        "tag": "jp_pin",
+        "port": 2054,
+        "password_file": "/opt/sing-box-sub/data/vpngate-gw/secrets/jp_pin.txt"
+      },
+      {
+        "tag": "kr_pin",
+        "port": 2055,
+        "password_file": "/opt/sing-box-sub/data/vpngate-gw/secrets/kr_pin.txt"
+      }
+    ]
+  }
 }

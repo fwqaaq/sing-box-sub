@@ -1,0 +1,25 @@
+services:
+  vpngate-gw:
+    build: ./build
+    container_name: vpngate-gw
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+    environment:
+      PUBLIC_HOST: "${PUBLIC_HOST:?set PUBLIC_HOST in .env}"
+      COUNTRY: "JP,KR"
+      SS_PORT: "2053"
+      PIN_PORT: "2054"
+    # Loopback only: clients reach the gateway through sing-box server-side
+    # routing (deep merge), never directly. Do not publish these ports.
+    ports:
+      - "127.0.0.1:2053:2053"
+      - "127.0.0.1:2054:2054"
+      - "127.0.0.1:2055:2055"
+    volumes:
+      - ./data:/data

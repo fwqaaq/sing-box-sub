@@ -17,6 +17,21 @@
 - Clash/Mihomo 订阅里三个节点在「家宽」分组和 PROXY 组中，AUTO 组不包含
   它们（避免自动测速选到钉死节点）；sing-box JSON 与 URI 列表同样包含。
 
+## 部署
+
+一键安装时加 `--with-vpngate`，或在已装实例上单独补装：
+
+```bash
+sudo ./install.sh --with-vpngate --domain api.example.com --email admin@example.com
+sudo ./scripts/install-vpngate.sh   # 已装实例补装/刷新
+```
+
+脚本会：检查 Docker（缺失时 apt 安装）与 `/dev/net/tun`、按架构下载钉版
+Mihomo 并校验 SHA-256、生成网关密钥、写 `meta.json` 的 `vpngate_gateway`、
+构建启动容器、重启服务并同步配置。网关源码在仓库 `gateway/`（收割脚本
+vendored 自 vpngate-auto-sub，MIT，见 `gateway/LICENSE.upstream`），运行时
+数据与密钥在 `<install-dir>/data/vpngate-gw/`。
+
 ## 配置
 
 `meta.json` 增加（密码只存文件，不进仓库）：

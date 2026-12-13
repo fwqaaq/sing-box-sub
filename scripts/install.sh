@@ -24,6 +24,7 @@ SELF_SIGNED_CERT=0
 SKIP_FIREWALL=0
 NO_CF_REFRESH=0
 DRY_RUN=0
+WITH_VPNGATE=0
 
 log()  { printf '\033[1;34m[info]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*" >&2; }
@@ -51,6 +52,8 @@ Options:
   --self-signed-cert        Generate self-signed SAN TLS certs instead of running Certbot
   --skip-firewall           Skip sysctl & iptables modifications (ideal for containers)
   --no-cf-refresh           Do not fetch Cloudflare preferred IPs immediately during install
+  --with-vpngate            Also deploy the VPN Gate JP/KR home-broadband gateway (Docker)
+  --without-vpngate         Skip the VPN Gate gateway (default)
   --non-interactive         Do not prompt; fail if required fields are missing
   --dry-run                 Validate arguments and preview rendered actions without writing system state
   -h, --help                Show this help
@@ -75,6 +78,8 @@ while [[ $# -gt 0 ]]; do
     --self-signed-cert) SELF_SIGNED_CERT=1; shift ;;
     --skip-firewall) SKIP_FIREWALL=1; shift ;;
     --no-cf-refresh) NO_CF_REFRESH=1; shift ;;
+    --with-vpngate) WITH_VPNGATE=1; shift ;;
+    --without-vpngate) WITH_VPNGATE=0; shift ;;
     --non-interactive) NON_INTERACTIVE=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -218,7 +223,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
     "LISTEN_PORT=$LISTEN_PORT" "ADMIN_PATH=$ADMIN_PATH" "WS_PATH=/ws-preview" "WS_PORT=$WS_PORT"
   render_template "$REPO_ROOT/deploy/systemd/sing-box-sub.service.tmpl" "$tmp_preview/sub.service" \
     "INSTALL_DIR=$INSTALL_DIR" "SERVICE_USER=$SERVICE_USER"
-  log "DRY_RUN_OK domain=$DOMAIN ip=$PUBLIC_IP cf_port=$CF_PORT install_dir=$INSTALL_DIR service_user=$SERVICE_USER"
+  log "DRY_RUN_OK domain=$DOMAIN ip=$PUBLIC_IP cf_port=$CF_PORT install_dir=$INSTALL_DIR service_user=$SERVICE_USER with_vpngate=$WITH_VPNGATE"
   exit 0
 fi
 
@@ -376,7 +381,7 @@ for rel in ("README.md", ".gitignore", "meta.example.json", "install.sh"):
     s = src / rel
     if s.exists():
         shutil.copy2(s, dst / rel)
-for dname in ("backend", "frontend", "deploy", "scripts", "tests"):
+for dname in ("backend", "frontend", "deploy", "scripts", "tests", "gateway", "docs"):
     sdir = src / dname
     ddir = dst / dname
     if ddir.exists():
@@ -567,6 +572,12 @@ setup_tls_certs
 sync_app_tree
 bootstrap_singbox_and_db
 setup_nginx_and_systemd
+
+if [[ "$WITH_VPNGATE" -eq 1 ]]; then
+  log "部署 VPN Gate 日韩家宽网关 (--with-vpngate)..."
+  bash "${INSTALL_DIR}/scripts/install-vpngate.sh" \
+    --install-dir "$INSTALL_DIR" --public-ip "$PUBLIC_IP" --service-user "$SERVICE_USER"
+fi
 
 log "检查所有服务状态..."
 systemctl is-active --quiet sing-box sing-box-sync sing-box-sub sing-box-sub-cf.timer nginx || die "One or more services failed to start"
