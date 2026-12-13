@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 from backend.common import ALL_PROTOCOLS, build_subscription_urls, now_ts, resolve_cache_path
 from backend.db import SubscriptionDB
 from backend.telemetry import ClashApiClient, TelemetryCollector, extract_slug_from_connection
+from backend.vpngate_status import build_vpngate_status
 
 MAX_LOGIN_ATTEMPTS = 5
 LOGIN_WINDOW_SEC = 300
@@ -498,6 +499,10 @@ class AdminRouter:
                     "start": conn.get("start"),
                 })
             self._send_json(handler, HTTPStatus.OK, {"ok": True, "connections": items})
+            return True
+
+        if api_path == "/vpngate/status" and method == "GET":
+            self._send_json(handler, HTTPStatus.OK, {"ok": True, "vpngate": build_vpngate_status(meta)})
             return True
 
         if api_path == "/password" and method == "POST":

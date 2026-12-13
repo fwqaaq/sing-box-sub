@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -15,6 +16,45 @@ from backend.common import ALL_PROTOCOLS, build_singbox_remote_ruleset, load_jso
 SINGBOX_UA_MARKERS = ("sing-box", "sfi", "sfm", "sfa", "sft")
 CLASH_UA_MARKERS = ("clash", "mihomo", "stash", "flclash", "verge", "nyanpasu")
 SINGBOX_CORE_VER_RE = re.compile(r"sing-box[/\s]+(\d+)\.(\d+)", re.IGNORECASE)
+# VPN Gate home-broadband gateway entries (deep merge): each entry is exposed to
+# clients as an extra VLESS-REALITY node whose derived UUID routes server-side
+# to the local gateway container's Shadowsocks inbound on 127.0.0.1:<port>.
+# The gateway ports are never published; clients only see the existing entry.
+VPNGATE_ENTRIES: tuple[dict[str, Any], ...] = (
+    {"tag": "jp_auto", "name": "日韩家宽-自动池", "port": 2053},
+    {"tag": "jp_pin", "name": "日本家宽-钉死", "port": 2054},
+    {"tag": "kr_pin", "name": "韩国家宽-钉死", "port": 2055},
+)
+
+
+def vpngate_enabled(meta: dict[str, Any]) -> bool:
+    cfg = meta.get("vpngate_gateway") or {}
+    return bool(cfg.get("enabled"))
+
+
+def vpngate_variant_uuid(base_uuid: str, entry_tag: str) -> str:
+    """Derive a stable per-entry UUID from the user's own VLESS UUID."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"vpngate:{entry_tag}:{base_uuid}"))
+
+
+def vpngate_variants(meta: dict[str, Any], state: dict[str, Any]) -> list[dict[str, str]]:
+    """Return gateway entry variants for this user, or [] when disabled/no REALITY."""
+    vless = state.get("vless")
+    if not vless or not vpngate_enabled(meta):
+        return []
+    allowed = (meta.get("vpngate_gateway") or {}).get("allowed_slugs")
+    if allowed is not None and state.get("slug") not in allowed:
+        return []
+    return [
+        {
+            "tag": entry["tag"],
+            "name": entry["name"],
+            "uuid": vpngate_variant_uuid(vless["uuid"], entry["tag"]),
+        }
+        for entry in VPNGATE_ENTRIES
+    ]
+
+
 VALID_TARGETS = {
     "singbox": "singbox",
     "sing-box": "singbox",
@@ -99,6 +139,7 @@ def build_user_protocol_state(inbound_meta: dict[str, Any], user: dict[str, Any]
     """Combine server inbound metadata with one user's isolated credentials and protocol ACL."""
     allowed = set(user.get("allowed_protocols") or ALL_PROTOCOLS)
     state: dict[str, Any] = {
+        "slug": user.get("slug"),
         "vless": None,
         "vless_ws": None,
         "hy2": None,
@@ -295,6 +336,14 @@ def build_uris(meta: dict[str, Any], state: dict[str, Any], include_anytls: bool
             f"&pbk={quote(meta['reality_public_key'], safe='')}"
             f"&sid={quote(vless['short_id'], safe='')}&type=tcp#Oracle-VLESS-REALITY"
         )
+        for variant in vpngate_variants(meta, state):
+            uris.append(
+                f"vless://{quote(variant['uuid'], safe='')}@{public_ip}:{vless['port']}"
+                f"?encryption=none&flow={quote(vless['flow'])}&security=reality"
+                f"&sni={quote(vless['sni'])}&fp=chrome"
+                f"&pbk={quote(meta['reality_public_key'], safe='')}"
+                f"&sid={quote(vless['short_id'], safe='')}&type=tcp#{quote(variant['name'])}"
+            )
 
     if not uris:
         raise ValueError("No enabled protocols remain for requested subscription filters")
@@ -429,6 +478,14 @@ def build_singbox_json(
         }
         proxy_tags.append("vless-reality-out")
         proxy_outbounds.append(vless_outbound)
+        for variant in vpngate_variants(meta, state):
+            tag = f"vpngate-{variant['tag']}-out"
+            proxy_tags.append(tag)
+            proxy_outbounds.append({
+                **vless_outbound,
+                "tag": tag,
+                "uuid": variant["uuid"],
+            })
 
     if not proxy_tags:
         raise ValueError("No enabled protocols remain for requested sing-box profile")
@@ -701,6 +758,27 @@ def build_clash_yaml(meta: dict[str, Any], state: dict[str, Any], include_anytls
             f"      short-id: {yaml_str(vless['short_id'])}",
         ])
 
+    home_node_names: list[str] = []
+    if vless:
+        for variant in vpngate_variants(meta, state):
+            home_node_names.append(variant["name"])
+            lines.extend([
+                f"  - name: {yaml_str(variant['name'])}",
+                "    type: vless",
+                f"    server: {yaml_str(public_ip)}",
+                f"    port: {vless['port']}",
+                f"    uuid: {yaml_str(variant['uuid'])}",
+                "    network: tcp",
+                "    udp: true",
+                "    tls: true",
+                f"    flow: {vless['flow']}",
+                f"    servername: {yaml_str(vless['sni'])}",
+                "    client-fingerprint: chrome",
+                "    reality-opts:",
+                f"      public-key: {yaml_str(meta['reality_public_key'])}",
+                f"      short-id: {yaml_str(vless['short_id'])}",
+            ])
+
     if not node_names:
         raise ValueError("No enabled protocols remain for requested Clash profile")
 
@@ -723,6 +801,10 @@ def build_clash_yaml(meta: dict[str, Any], state: dict[str, Any], include_anytls
     ])
     for name in node_names:
         lines.append(f"      - {yaml_str(name)}")
+    for name in home_node_names:
+        lines.append(f"      - {yaml_str(name)}")
+    if home_node_names:
+        lines.append('      - "家宽"')
     lines.extend([
         "      - DIRECT",
         '  - name: "AI"',
@@ -742,8 +824,16 @@ def build_clash_yaml(meta: dict[str, Any], state: dict[str, Any], include_anytls
         "    url: https://www.gstatic.com/generate_204",
         "    interval: 300",
         "    tolerance: 50",
-        "rule-providers:",
     ])
+    if home_node_names:
+        lines.extend([
+            '  - name: "家宽"',
+            "    type: select",
+            "    proxies:",
+        ])
+        for name in home_node_names:
+            lines.append(f"      - {yaml_str(name)}")
+    lines.append("rule-providers:")
 
     mrs_providers: list[tuple[str, str, str]] = [
         ("private_domain", "domain", "geo/geosite/private.mrs"),

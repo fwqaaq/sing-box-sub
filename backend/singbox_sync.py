@@ -28,7 +28,7 @@ from backend.common import (
     resolve_meta_path,
 )
 from backend.db import SubscriptionDB
-from backend.render import classify_inbound_protocol
+from backend.render import VPNGATE_ENTRIES, classify_inbound_protocol, vpngate_variant_uuid
 
 DEFAULT_SOCKET_PATH = Path("/run/sing-box-sync/sync.sock")
 DEFAULT_SINGBOX_CONFIG = Path("/etc/sing-box/config.json")
@@ -79,6 +79,7 @@ def strip_generated_sections(cfg: dict[str, Any]) -> dict[str, Any]:
     base["outbounds"] = [
         ob for ob in base.get("outbounds", [])
         if not str(ob.get("tag", "")).startswith("direct-u_")
+        and not str(ob.get("tag", "")).startswith("vpngate-")
     ]
     if not any(ob.get("tag") == "direct" for ob in base["outbounds"]):
         base["outbounds"].insert(0, {"type": "direct", "tag": "direct"})
@@ -120,6 +121,8 @@ def build_singbox_config(
     reality_flow: str = "xtls-rprx-vision",
     server_adblock: bool = True,
     ruleset_cdn: str = "raw",
+    vpngate_entries: list[dict[str, Any]] | None = None,
+    vpngate_allowed_slugs: list[str] | None = None,
 ) -> dict[str, Any]:
     """Render deterministic multi-user sing-box config from template, active users, and clash_api config."""
     cfg = copy.deepcopy(base_cfg)
@@ -148,16 +151,40 @@ def build_singbox_config(
             for user in active_users
             if proto in (user.get("allowed_protocols") or ALL_PROTOCOLS)
         ]
+        if proto == "vless-reality" and vpngate_entries:
+            for user in active_users:
+                if proto not in (user.get("allowed_protocols") or ALL_PROTOCOLS):
+                    continue
+                if vpngate_allowed_slugs is not None and user["slug"] not in vpngate_allowed_slugs:
+                    continue
+                for entry in vpngate_entries:
+                    inbound["users"].append({
+                        "name": f"{user['slug']}__{entry['tag']}",
+                        "uuid": vpngate_variant_uuid(str(user["vless_uuid"]), entry["tag"]),
+                        "flow": reality_flow,
+                    })
 
     base_outbounds = [
         ob for ob in cfg.get("outbounds", [])
         if not str(ob.get("tag", "")).startswith("direct-u_")
+        and not str(ob.get("tag", "")).startswith("vpngate-")
     ]
     per_user_outbounds = [
         {"type": "direct", "tag": f"direct-{user['slug']}"}
         for user in active_users
     ]
-    cfg["outbounds"] = base_outbounds + per_user_outbounds
+    vpngate_outbounds = [
+        {
+            "type": "shadowsocks",
+            "tag": f"vpngate-{entry['tag']}",
+            "server": str(entry.get("server") or "127.0.0.1"),
+            "server_port": int(entry["port"]),
+            "method": str(entry.get("method") or "chacha20-ietf-poly1305"),
+            "password": str(entry["password"]),
+        }
+        for entry in (vpngate_entries or [])
+    ]
+    cfg["outbounds"] = base_outbounds + per_user_outbounds + vpngate_outbounds
 
     route = cfg.setdefault("route", {})
     base_rules = [
@@ -217,7 +244,24 @@ def build_singbox_config(
             })
             user_rules.append({"auth_user": [slug], "action": "reject"})
 
-    route["rules"] = base_rules + managed_server_rules + user_rules
+    vpngate_rules: list[dict[str, Any]] = []
+    if vpngate_entries and "vless-reality" in proto_to_tag:
+        for entry in vpngate_entries:
+            names = [
+                f"{user['slug']}__{entry['tag']}"
+                for user in active_users
+                if "vless-reality" in (user.get("allowed_protocols") or ALL_PROTOCOLS)
+                and (vpngate_allowed_slugs is None or user["slug"] in vpngate_allowed_slugs)
+            ]
+            if names:
+                vpngate_rules.append({
+                    "auth_user": names,
+                    "inbound": [proto_to_tag["vless-reality"]],
+                    "action": "route",
+                    "outbound": f"vpngate-{entry['tag']}",
+                })
+
+    route["rules"] = base_rules + managed_server_rules + vpngate_rules + user_rules
     if "final" not in route:
         route["final"] = "direct"
     return cfg
@@ -226,6 +270,40 @@ def build_singbox_config(
 def render_config_bytes(cfg: dict[str, Any]) -> bytes:
     """Serialize sing-box config deterministically as UTF-8 JSON."""
     return (json.dumps(cfg, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def load_vpngate_entries(meta: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """Resolve VPN Gate gateway entries from meta, reading passwords from files.
+
+    meta["vpngate_gateway"] = {"enabled": true, "entries": [
+        {"tag": "jp_auto", "port": 2053, "password_file": "/path/sspass.txt"}, ...]}
+    Entries not listed fall back to VPNGATE_ENTRIES defaults by tag.
+    """
+    cfg = meta.get("vpngate_gateway") or {}
+    if not cfg.get("enabled"):
+        return None
+    defaults = {entry["tag"]: entry for entry in VPNGATE_ENTRIES}
+    raw_entries = cfg.get("entries") or [
+        {"tag": entry["tag"], "port": entry["port"]} for entry in VPNGATE_ENTRIES
+    ]
+    entries: list[dict[str, Any]] = []
+    for raw in raw_entries:
+        tag = str(raw.get("tag") or "")
+        if tag not in defaults:
+            raise ValueError(f"Unknown vpngate entry tag: {tag!r}")
+        password = str(raw.get("password") or "")
+        if not password and raw.get("password_file"):
+            password = Path(str(raw["password_file"])).read_text(encoding="utf-8").strip()
+        if not password:
+            raise ValueError(f"Missing password for vpngate entry {tag}")
+        entries.append({
+            "tag": tag,
+            "port": int(raw.get("port") or defaults[tag]["port"]),
+            "server": str(raw.get("server") or "127.0.0.1"),
+            "method": str(raw.get("method") or "chacha20-ietf-poly1305"),
+            "password": password,
+        })
+    return entries or None
 
 
 def apply_singbox_sync(
@@ -255,6 +333,8 @@ def apply_singbox_sync(
     server_adblock = bool(meta.get("server_adblock", True))
     ruleset_cdn = "jsdelivr" if str(meta.get("ruleset_cdn", "raw")).lower() in ("jsdelivr", "cdn") else "raw"
 
+    vpngate_entries = load_vpngate_entries(meta)
+
     rendered = build_singbox_config(
         base_cfg,
         active_users,
@@ -263,6 +343,8 @@ def apply_singbox_sync(
         reality_flow=flow,
         server_adblock=server_adblock,
         ruleset_cdn=ruleset_cdn,
+        vpngate_entries=vpngate_entries,
+        vpngate_allowed_slugs=(meta.get("vpngate_gateway") or {}).get("allowed_slugs"),
     )
     payload = render_config_bytes(rendered)
     new_hash = hashlib.sha256(payload).hexdigest()

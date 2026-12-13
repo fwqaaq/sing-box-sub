@@ -27,16 +27,24 @@ LOG_USER_CONN_RE = re.compile(
 )
 
 
+VPNGATE_VARIANT_SUFFIX_RE = re.compile(r"__(?:jp_auto|jp_pin|kr_pin)$")
+
+
+def normalize_slug(slug: str) -> str:
+    """Map VPN Gate variant auth names (u_x__jp_pin) back to the owning user slug."""
+    return VPNGATE_VARIANT_SUFFIX_RE.sub("", slug)
+
+
 def extract_slug_from_connection(conn: dict[str, Any]) -> str | None:
     """Identify user slug from per-user outbound tag in chains or auth_user route rule string."""
     for chain in conn.get("chains") or []:
         c = str(chain)
         if c.startswith(CHAIN_USER_PREFIX + "u_"):
-            return c[len(CHAIN_USER_PREFIX):]
+            return normalize_slug(c[len(CHAIN_USER_PREFIX):])
     rule = str(conn.get("rule") or "")
     m = RULE_USER_RE.search(rule)
     if m:
-        return m.group(1)
+        return normalize_slug(m.group(1))
     return None
 
 
@@ -327,7 +335,7 @@ class TelemetryCollector:
         m = LOG_USER_CONN_RE.search(line)
         if not m:
             return
-        slug = m.group(1)
+        slug = normalize_slug(m.group(1))
         cur_ts = ts if ts is not None else now_ts()
         with self._lock:
             bucket = self._ensure_pending_locked(slug)

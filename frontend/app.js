@@ -104,8 +104,9 @@
     document.getElementById("loginView").classList.add("hidden");
     document.getElementById("appView").classList.remove("hidden");
     loadOverview();
+    loadVpngate(true);
     if (!pollTimer) {
-      pollTimer = setInterval(() => loadOverview(true), 4000);
+      pollTimer = setInterval(() => { loadOverview(true); loadVpngate(); }, 4000);
     }
   }
 
@@ -286,6 +287,49 @@
       renderOverview(data);
     } catch (err) {
       if (!silent) showToast(err.message);
+    }
+  }
+
+  let vpngateLoadedAt = 0;
+  async function loadVpngate(force = false) {
+    if (!force && Date.now() - vpngateLoadedAt < 60000) return;
+    vpngateLoadedAt = Date.now();
+    try {
+      const data = await apiFetch("/vpngate/status");
+      const vg = data.vpngate || {};
+      const card = document.getElementById("vpngateCard");
+      if (!vg.enabled) {
+        card.classList.add("hidden");
+        return;
+      }
+      card.classList.remove("hidden");
+      const labels = { JP: "日本钉死", KR: "韩国钉死" };
+      const rows = ["JP", "KR"].map((cc) => {
+        const pin = (vg.pinned || {})[cc] || {};
+        const pool = (vg.countries || {})[cc] || {};
+        const isp = pin.isp || {};
+        const ispText = isp.isp
+          ? `${esc(isp.isp)}${isp.proxy || isp.hosting ? "（机房/代理判定）" : "（住宅判定）"}`
+          : "ISP 未知";
+        const since = pin.since ? `自 ${fmtDate(pin.since)}` : "";
+        const poolText = pool.pool != null
+          ? `池 ${pool.pool} 个 · 存活 ${pool.alive}/${pool.candidates}`
+          : "池状态未知";
+        return `<div style="padding:8px 0;border-top:1px solid var(--border, #e5e7eb);">
+          <div style="font-weight:600;">${labels[cc]} <span class="num">${esc(pin.ip || "-")}</span></div>
+          <div class="stat-sub num">${ispText} · ${esc(pin.hostname || "")} ${since}</div>
+          <div class="stat-sub num">${poolText}</div>
+        </div>`;
+      }).join("");
+      const switches = (vg.switches || []).slice(-5).reverse().map((s) =>
+        `<div class="audit-item num">[${esc(s.at)} UTC] ${esc(s.country)} 换钉 ${esc(s.old_ip)} → ${esc(s.new_ip)}（${esc(s.reason)}）</div>`
+      ).join("");
+      document.getElementById("vpngateBody").innerHTML =
+        rows +
+        `<div class="stat-sub num" style="margin-top:6px;">最近收割：${esc(vg.last_harvest_at || "-")} UTC（每 30 分钟一轮）</div>` +
+        (switches ? `<details style="margin-top:6px;"><summary style="cursor:pointer;font-size:13px;">换钉记录</summary>${switches}</details>` : "");
+    } catch (err) {
+      /* status card is best-effort; keep panel usable */
     }
   }
 
@@ -551,7 +595,8 @@
     });
   });
 
-  document.getElementById("btnRefresh").addEventListener("click", () => loadOverview());
+  document.getElementById("btnRefresh").addEventListener("click", () => { loadOverview(); loadVpngate(true); });
+  document.getElementById("btnVpngateRefresh").addEventListener("click", () => loadVpngate(true));
 
   document.getElementById("btnConns").addEventListener("click", async () => {
     try {
