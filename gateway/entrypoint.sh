@@ -6,7 +6,8 @@ harvest() {
     --dir "$DIR" --mihomo /opt/vpngate-gw/mihomo --no-restart \
     --public-host "${PUBLIC_HOST:?set PUBLIC_HOST}" \
     --country "${COUNTRY:-JP,KR}" \
-    --ss-port "${SS_PORT:-2053}" --pin-port "${PIN_PORT:-2054}"
+    --ss-port "${SS_PORT:-2053}" --pin-port "${PIN_PORT:-2054}" \
+    --pin-count "${PIN_COUNT:-3}"
   rc=$?
   chmod 644 "$DIR/harvest.log" "$DIR/harvest_state.json" 2>/dev/null
   return $rc

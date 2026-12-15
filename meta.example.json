@@ -41,9 +41,29 @@
         "password_file": "/opt/sing-box-sub/data/vpngate-gw/secrets/jp_pin.txt"
       },
       {
+        "tag": "jp_pin2",
+        "port": 2056,
+        "password_file": "/opt/sing-box-sub/data/vpngate-gw/secrets/jp_pin2.txt"
+      },
+      {
+        "tag": "jp_pin3",
+        "port": 2057,
+        "password_file": "/opt/sing-box-sub/data/vpngate-gw/secrets/jp_pin3.txt"
+      },
+      {
         "tag": "kr_pin",
         "port": 2055,
         "password_file": "/opt/sing-box-sub/data/vpngate-gw/secrets/kr_pin.txt"
+      },
+      {
+        "tag": "kr_pin2",
+        "port": 2058,
+        "password_file": "/opt/sing-box-sub/data/vpngate-gw/secrets/kr_pin2.txt"
+      },
+      {
+        "tag": "kr_pin3",
+        "port": 2059,
+        "password_file": "/opt/sing-box-sub/data/vpngate-gw/secrets/kr_pin3.txt"
       }
     ]
   }

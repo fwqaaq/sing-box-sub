@@ -42,7 +42,7 @@ class BuildStatusTest(unittest.TestCase):
             with patch("backend.vpngate_status.lookup_isp", return_value={"isp": "BIGLOBE"}):
                 status = build_vpngate_status(meta)
             self.assertTrue(status["enabled"])
-            self.assertEqual(status["pinned"]["JP"]["isp"]["isp"], "BIGLOBE")
+            self.assertEqual(status["pinned"]["JP"][0]["isp"]["isp"], "BIGLOBE")
             self.assertEqual(status["countries"]["KR"]["pinned_ip"], "121.172.192.131")
 
 

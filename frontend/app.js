@@ -305,19 +305,24 @@
       card.classList.remove("hidden");
       const labels = { JP: "日本钉死", KR: "韩国钉死" };
       const rows = ["JP", "KR"].map((cc) => {
-        const pin = (vg.pinned || {})[cc] || {};
+        const rawPins = (vg.pinned || {})[cc] || [];
+        const pins = Array.isArray(rawPins) ? rawPins : [rawPins];
         const pool = (vg.countries || {})[cc] || {};
-        const isp = pin.isp || {};
-        const ispText = isp.isp
-          ? `${esc(isp.isp)}${isp.proxy || isp.hosting ? "（机房/代理判定）" : "（住宅判定）"}`
-          : "ISP 未知";
-        const since = pin.since ? `自 ${fmtDate(pin.since)}` : "";
         const poolText = pool.pool != null
           ? `池 ${pool.pool} 个 · 存活 ${pool.alive}/${pool.candidates}`
           : "池状态未知";
+        const pinRows = (pins.length ? pins : [{}]).map((pin, i) => {
+          const isp = pin.isp || {};
+          const ispText = isp.isp
+            ? `${esc(isp.isp)}${isp.proxy || isp.hosting ? "（机房/代理判定）" : "（住宅判定）"}`
+            : "ISP 未知";
+          const since = pin.since ? `自 ${fmtDate(pin.since)}` : "";
+          const label = labels[cc] + (i === 0 ? "" : String(i + 1));
+          return `<div style="font-weight:600;">${label} <span class="num">${esc(pin.ip || "-")}</span></div>
+          <div class="stat-sub num">${ispText} · ${esc(pin.hostname || "")} ${since}</div>`;
+        }).join("");
         return `<div style="padding:8px 0;border-top:1px solid var(--border, #e5e7eb);">
-          <div style="font-weight:600;">${labels[cc]} <span class="num">${esc(pin.ip || "-")}</span></div>
-          <div class="stat-sub num">${ispText} · ${esc(pin.hostname || "")} ${since}</div>
+          ${pinRows}
           <div class="stat-sub num">${poolText}</div>
         </div>`;
       }).join("");

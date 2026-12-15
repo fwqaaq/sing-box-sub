@@ -87,15 +87,20 @@ def build_vpngate_status(meta: dict[str, Any]) -> dict[str, Any]:
     if state_path.is_file():
         try:
             state = json.loads(state_path.read_text(encoding="utf-8"))
-            for cc, pin in (state.get("pinned_by_country") or {}).items():
-                ip = str(pin.get("ip") or "")
-                status["pinned"][cc] = {
-                    "ip": ip,
-                    "hostname": pin.get("hostname"),
-                    "name": pin.get("name"),
-                    "since": pin.get("since"),
-                    "isp": lookup_isp(ip) if ip else {},
-                }
+            for cc, pins in (state.get("pinned_by_country") or {}).items():
+                if isinstance(pins, dict):
+                    pins = [pins]
+                status["pinned"][cc] = [
+                    {
+                        "ip": str(pin.get("ip") or ""),
+                        "hostname": pin.get("hostname"),
+                        "name": pin.get("name"),
+                        "since": pin.get("since"),
+                        "isp": lookup_isp(str(pin.get("ip") or ""))
+                        if pin.get("ip") else {},
+                    }
+                    for pin in (pins or []) if isinstance(pin, dict)
+                ]
         except Exception as exc:
             status["state_error"] = str(exc)
 

@@ -24,7 +24,7 @@ usage() {
 Usage: sudo ./scripts/install-vpngate.sh [OPTIONS]
 
 Installs the VPN Gate JP/KR home-broadband gateway (Docker) and enables it in
-sing-box-sub meta.json. Subscription gains 日韩家宽-自动池 / 日本家宽-钉死 /
+sing-box-sub meta.json. Subscription gains 日韩家宽-自动池 / 日本家宽-钉死×3 /
 韩国家宽-钉死 nodes on the same link; gateway SS ports bind 127.0.0.1 only.
 
 Options:
@@ -141,6 +141,10 @@ gen_secret() {
 gen_secret "$GW_RUNTIME/secrets/jp_auto.txt" "$GW_RUNTIME/data/sspass.txt"
 gen_secret "$GW_RUNTIME/secrets/jp_pin.txt"  "$GW_RUNTIME/data/sspass-pinned.txt"
 gen_secret "$GW_RUNTIME/secrets/kr_pin.txt"  "$GW_RUNTIME/data/sspass-pinned-kr.txt"
+gen_secret "$GW_RUNTIME/secrets/jp_pin2.txt" "$GW_RUNTIME/data/sspass-pinned-jp2.txt"
+gen_secret "$GW_RUNTIME/secrets/jp_pin3.txt" "$GW_RUNTIME/data/sspass-pinned-jp3.txt"
+gen_secret "$GW_RUNTIME/secrets/kr_pin2.txt" "$GW_RUNTIME/data/sspass-pinned-kr2.txt"
+gen_secret "$GW_RUNTIME/secrets/kr_pin3.txt" "$GW_RUNTIME/data/sspass-pinned-kr3.txt"
 # Seed gateway data passwords so the SS inbounds match sing-box outbounds.
 seed_data_secret() {
   local src="$1" dest="$2"
@@ -150,6 +154,10 @@ seed_data_secret() {
 seed_data_secret "$GW_RUNTIME/secrets/jp_auto.txt" "$GW_RUNTIME/data/sspass.txt"
 seed_data_secret "$GW_RUNTIME/secrets/jp_pin.txt"  "$GW_RUNTIME/data/sspass-pinned.txt"
 seed_data_secret "$GW_RUNTIME/secrets/kr_pin.txt"  "$GW_RUNTIME/data/sspass-pinned-kr.txt"
+seed_data_secret "$GW_RUNTIME/secrets/jp_pin2.txt" "$GW_RUNTIME/data/sspass-pinned-jp2.txt"
+seed_data_secret "$GW_RUNTIME/secrets/jp_pin3.txt" "$GW_RUNTIME/data/sspass-pinned-jp3.txt"
+seed_data_secret "$GW_RUNTIME/secrets/kr_pin2.txt" "$GW_RUNTIME/data/sspass-pinned-kr2.txt"
+seed_data_secret "$GW_RUNTIME/secrets/kr_pin3.txt" "$GW_RUNTIME/data/sspass-pinned-kr3.txt"
 chmod 0700 "$GW_RUNTIME/secrets"
 chown -R "${SERVICE_USER}:${SERVICE_USER}" "$GW_RUNTIME/secrets" 2>/dev/null || true
 
@@ -166,7 +174,11 @@ cfg.update({
     "entries": [
         {"tag": "jp_auto", "port": 2053, "password_file": f"{runtime}/secrets/jp_auto.txt"},
         {"tag": "jp_pin", "port": 2054, "password_file": f"{runtime}/secrets/jp_pin.txt"},
+        {"tag": "jp_pin2", "port": 2056, "password_file": f"{runtime}/secrets/jp_pin2.txt"},
+        {"tag": "jp_pin3", "port": 2057, "password_file": f"{runtime}/secrets/jp_pin3.txt"},
         {"tag": "kr_pin", "port": 2055, "password_file": f"{runtime}/secrets/kr_pin.txt"},
+        {"tag": "kr_pin2", "port": 2058, "password_file": f"{runtime}/secrets/kr_pin2.txt"},
+        {"tag": "kr_pin3", "port": 2059, "password_file": f"{runtime}/secrets/kr_pin3.txt"},
     ],
 })
 cfg.setdefault("allowed_slugs", ["u_owner"])
@@ -186,5 +198,5 @@ systemctl restart sing-box-sub sing-box-sync
 sleep 2
 python3 -B "${INSTALL_DIR}/backend/singbox_sync.py" --once || warn "sync 触发失败，稍后管理员改动或手动 sync 会生效"
 
-log "家宽网关部署完成。刷新订阅即可看到 日韩家宽-自动池 / 日本家宽-钉死 / 韩国家宽-钉死；"
+log "家宽网关部署完成。刷新订阅即可看到 日韩家宽-自动池 / 日本家宽-钉死×3 / 韩国家宽-钉死；"
 log "状态见管理后台「日韩家宽网关」卡片，或 docker logs -f vpngate-gw"

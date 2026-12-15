@@ -76,7 +76,7 @@ class VariantUuidTest(unittest.TestCase):
 class RenderTest(unittest.TestCase):
     def test_uris_include_home_nodes(self):
         uris = build_uris(META, STATE, include_anytls=False)
-        self.assertEqual(len(uris), 4)
+        self.assertEqual(len(uris), 8)
         joined = "\n".join(uris)
         self.assertIn(vpngate_variant_uuid(BASE_UUID, "jp_pin"), joined)
 
@@ -155,7 +155,7 @@ class AllowedSlugsTest(unittest.TestCase):
     def test_render_restricted(self):
         meta = {**META, "vpngate_gateway": {"enabled": True, "allowed_slugs": ["u_owner"]}}
         self.assertEqual(vpngate_variants(meta, {**STATE, "slug": "u_other"}), [])
-        self.assertEqual(len(vpngate_variants(meta, {**STATE, "slug": "u_owner"})), 3)
+        self.assertEqual(len(vpngate_variants(meta, {**STATE, "slug": "u_owner"})), 7)
 
     def test_sync_restricted(self):
         other = {**USER, "slug": "u_other", "vless_uuid": "99999999-8888-7777-6666-555555555555"}

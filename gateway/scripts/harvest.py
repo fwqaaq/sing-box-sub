@@ -81,7 +81,8 @@ DIR = None
 STATE_PATH = LOG_PATH = CONFIG = NEWCFG = None
 STD_POOL = MIHOMO = SERVICE = None
 COUNTRIES = ["JP", "KR"]
-PIN_PORTS = {}  # country -> port, filled by main()
+PIN_PORTS = {}  # (country, index) -> port, filled by main()
+PIN_COUNT = 3  # pinned entries per country
 TOP_N = 8
 CONCURRENCY = 4
 TEST_TIMEOUT = 25
@@ -256,6 +257,17 @@ def _suffix(country):
     # multi-country runs suffix every per-country group with -CC.
     return "" if len(COUNTRIES) == 1 else "-" + country
 
+def _pin_group(country, idx):
+    return "钉死" + _suffix(country) + ("" if idx == 0 else "-%d" % (idx + 1))
+
+
+def _pin_pw_file(country, idx):
+    if idx == 0:
+        return ("sspass-pinned.txt" if country == COUNTRIES[0]
+                else "sspass-pinned-%s.txt" % country.lower())
+    return "sspass-pinned-%s%d.txt" % (country.lower(), idx + 1)
+
+
 
 def proxy_block(name, r):
     try:
@@ -385,15 +397,15 @@ def build_gateway_config(pref_by_country, backup_blocks, backup_names,
         groups.append(_fallback_group("自动切换",
                                       auto_country_groups + ur_tail))
     for country in COUNTRIES:
-        pin_name = pins.get(country)
-        if not pin_name:
-            continue
+        for idx, pin_name in enumerate(pins.get(country) or []):
+            if not pin_name:
+                continue
         # Pinned fallback with REJECT tail: truly fail-closed (only the
         # pinned node, never jumps IP, dead = reject not hard-dial),
         # and the 180s IP-literal health check forces Mihomo to redial
         # after its OpenVPN outbound is dropped by the peer (EOF ~1min
         # in, issue #1) instead of staying dead until the next harvest.
-        groups.append(_fallback_group("钉死" + _suffix(country), [pin_name]))
+            groups.append(_fallback_group(_pin_group(country, idx), [pin_name]))
     sel = ["  - name: \"节点选择\"",
            "    type: select",
            "    proxies:",
@@ -413,15 +425,14 @@ def build_gateway_config(pref_by_country, backup_blocks, backup_names,
                  "    udp: false",
                  "    proxy: \"自动切换\""]
     for country in COUNTRIES:
-        if country not in pins:
-            continue
-        listeners += ["  - name: pinned-%s-ss" % country.lower(),
-                      "    type: shadowsocks",
-                      "    port: %d" % PIN_PORTS[country],
-                      "    cipher: chacha20-ietf-poly1305",
-                      "    password: \"%s\"" % pin_pws[country],
-                      "    udp: false",
-                      "    proxy: \"钉死%s\"" % _suffix(country)]
+        for idx in range(len(pins.get(country) or [])):
+            listeners += ["  - name: pinned-%s%d-ss" % (country.lower(), idx + 1),
+                          "    type: shadowsocks",
+                          "    port: %d" % PIN_PORTS[(country, idx)],
+                          "    cipher: chacha20-ietf-poly1305",
+                          "    password: \"%s\"" % pin_pws[(country, idx)],
+                          "    udp: false",
+                          "    proxy: \"%s\"" % _pin_group(country, idx)]
 
     if ur_block and ur_pw:
         listeners += ["  - name: ur-ss",
@@ -535,19 +546,21 @@ rules:
 """ % (label, PUBLIC_HOST, SS_PORT, ss_pw, label)
     write_private_file(os.path.join(DIR, "client.yaml"), auto)
     for country in COUNTRIES:
-        if country not in pin_pws:
-            continue
-        pinned = auto.replace("%s家宽网关" % label, "%s家宽钉死" % country)
-        pinned = pinned.replace("port: %d" % SS_PORT,
-                                "port: %d" % PIN_PORTS[country])
-        pinned = pinned.replace('password: "%s"' % ss_pw,
-                                'password: "%s"' % pin_pws[country])
-        write_private_file(os.path.join(DIR, "client-pinned-%s.yaml"
-                                        % country.lower()), pinned)
-        if country == COUNTRIES[0]:
+        for idx in range(PIN_COUNT):
+            if (country, idx) not in pin_pws:
+                continue
+            pinned = auto.replace("%s家宽网关" % label,
+                                  "%s家宽钉死%s" % (country, "" if idx == 0 else idx + 1))
+            pinned = pinned.replace("port: %d" % SS_PORT,
+                                    "port: %d" % PIN_PORTS[(country, idx)])
+            pinned = pinned.replace('password: "%s"' % ss_pw,
+                                    'password: "%s"' % pin_pws[(country, idx)])
+            write_private_file(os.path.join(
+                DIR, "client-pinned-%s%s.yaml" % (country.lower(), "" if idx == 0 else idx + 1)), pinned)
+            if country == COUNTRIES[0] and idx == 0:
             # legacy filename keeps pointing at the first country's pin
-            write_private_file(os.path.join(DIR, "client-pinned.yaml"),
-                               pinned)
+                write_private_file(os.path.join(DIR, "client-pinned.yaml"),
+                                   pinned)
     if ur_pw:
         ur_client = auto.replace("%s家宽网关" % label, "UR兜底出口")
         ur_client = ur_client.replace("port: %d" % SS_PORT,
@@ -824,71 +837,81 @@ def harvest_country(raw, country, state):
         "unknown-verdict alive (demoted, pin-ineligible): %d"
         % (ip_pass, len(admitted), len(unknown_alive)))
 
-    # --- pinned target: switch ONLY when dead/delisted ---
-    pinned = state.get("pinned_by_country", {}).get(country)
-    switch_reason = None
-    if pinned:
-        pip = pinned["ip"]
-        if pip not in cand_rows:
-            switch_reason = "delisted"
-        elif not results[pip][0]:
-            switch_reason = results[pip][1]
-        elif not verdicts.get(pip) or verdicts[pip]["hosting"]:
-            log("WARN: existing pin no longer admitted, skipping %s" % country)
-            return None
-    else:
-        switch_reason = "initial"
-
-    pin_cands, seen_ips = [], set()
-    if pinned and switch_reason is None:
-        pin_cands.append(cand_rows[pinned["ip"]])
-        seen_ips.add(pinned["ip"])
-    for x in admitted:
-        if x[3]["IP"] not in seen_ips:
-            pin_cands.append(x)
-            seen_ips.add(x[3]["IP"])
-    if not pin_cands:
-        log("ERROR: %s zero admitted candidates" % country)
+    # --- pinned targets: up to PIN_COUNT per country, each switch
+    # ONLY when its own node is dead/delisted (fail-closed per pin) ---
+    raw_pins = state.get("pinned_by_country", {}).get(country)
+    if isinstance(raw_pins, dict):
+        raw_pins = [raw_pins]
+    old_pins = list(raw_pins or [])
+    pin_rows, new_pins, used_ips = [], [], set()
+    for idx in range(PIN_COUNT):
+        old = old_pins[idx] if idx < len(old_pins) else None
+        switch_reason = None
+        if old:
+            pip = old["ip"]
+            if pip in used_ips:
+                switch_reason = "duplicate"
+            elif pip not in cand_rows:
+                switch_reason = "delisted"
+            elif not results[pip][0]:
+                switch_reason = results[pip][1]
+            elif not verdicts.get(pip) or verdicts[pip]["hosting"]:
+                switch_reason = "no-longer-admitted"
+        else:
+            switch_reason = "initial"
+        cands = []
+        if old and switch_reason is None:
+            cands.append(cand_rows[old["ip"]])
+        for x in admitted:
+            if x[3]["IP"] not in used_ips and all(
+                    x[3]["IP"] != c[3]["IP"] for c in cands):
+                cands.append(x)
+        chosen = None
+        for item in cands[:4]:
+            ok_gw = mihomo_path_test(item[3], country)
+            log("pin%d gw-path test [%s] %s (%s): %s"
+                % (idx + 1, country, item[3]["HostName"], item[3]["IP"],
+                   "PASS" if ok_gw else "FAIL"))
+            if ok_gw:
+                chosen = item
+                break
+        if chosen is None:
+            log("WARN: %s pin%d no candidate passed gw-path; slot empty"
+                % (country, idx + 1))
+            continue
+        cr = chosen[3]
+        used_ips.add(cr["IP"])
+        pin_rows.append(chosen)
+        if old and switch_reason is None and cr["IP"] == old["ip"]:
+            old.update(hostname=cr["HostName"],
+                       name=node_name(cr, country))
+            new_pins.append(old)
+            log("pinned%d kept [%s]: %s (%s, alive_count=%d)"
+                % (idx + 1, country, old["ip"], old["hostname"],
+                   int(nodes_state.get(old["ip"], {}).get("alive_count", 0))))
+        else:
+            if switch_reason is None:
+                switch_reason = "gw-path-failed"
+            pin = {"ip": cr["IP"], "hostname": cr["HostName"],
+                   "name": node_name(cr, country), "since": now}
+            new_pins.append(pin)
+            log("PINNED SWITCH [%s#%d]: %s -> %s, reason: %s"
+                % (country, idx + 1, old["ip"] if old else "none",
+                   cr["IP"], switch_reason))
+    if not new_pins:
+        log("ERROR: %s zero pins could be placed" % country)
         return None
-
-    chosen_pin = None
-    for item in pin_cands[:4]:
-        ok_gw = mihomo_path_test(item[3], country)
-        log("pin gw-path test [%s] %s (%s): %s"
-            % (country, item[3]["HostName"], item[3]["IP"],
-               "PASS" if ok_gw else "FAIL"))
-        if ok_gw:
-            chosen_pin = item
-            break
-    if chosen_pin is None:
-        log("ERROR: no candidate passed the gw-path test")
-        return None
-    if pinned and switch_reason is None \
-            and chosen_pin[3]["IP"] == pinned["ip"]:
-        pin_row = chosen_pin
-        pinned.update(hostname=pin_row[3]["HostName"], name=node_name(pin_row[3], country))
-        log("pinned kept [%s]: %s (%s, alive_count=%d)"
-            % (country, pinned["ip"], pinned["hostname"],
-               int(nodes_state.get(pinned["ip"], {}).get("alive_count", 0))))
-    else:
-        if switch_reason is None:
-            switch_reason = "gw-path-failed"
-        old_ip = pinned["ip"] if pinned else "none"
-        cr = chosen_pin[3]
-        pinned = {"ip": cr["IP"], "hostname": cr["HostName"],
-                  "name": node_name(cr, country), "since": now}
-        state.setdefault("pinned_by_country", {})[country] = pinned
-        log("PINNED SWITCH [%s]: %s -> %s, reason: %s"
-            % (country, old_ip, cr["IP"], switch_reason))
-        pin_row = chosen_pin
+    state.setdefault("pinned_by_country", {})[country] = new_pins
 
     # --- preferred pool: top TOP_N, known-good first then demoted
     # unknown-verdict nodes filling remaining slots; pin guaranteed ---
     preferred = (admitted + unknown_alive)[:TOP_N]
     pref_ips = {x[3]["IP"] for x in preferred}
-    if pin_row is not None and pin_row[3]["IP"] not in pref_ips:
-        preferred.append(pin_row)
-        log("pinned node appended to preferred proxies (slot guarantee)")
+    for pin_row in pin_rows:
+        if pin_row[3]["IP"] not in pref_ips:
+            preferred.append(pin_row)
+            pref_ips.add(pin_row[3]["IP"])
+            log("pinned node appended to preferred proxies (slot guarantee)")
 
     blocks, pool_names = [], []
     for item in preferred:
@@ -900,15 +923,15 @@ def harvest_country(raw, country, state):
     if not blocks:
         log("ERROR: %s preferred pool rendered empty" % country)
         return None
-    if pinned["name"] not in pool_names:
+    if any(pin["name"] not in pool_names for pin in new_pins):
         log("ERROR: %s pinned node did not render into the pool" % country)
         return None
     stats = {"candidates": len(cand), "alive": len(alive_ips),
              "ip_pass": ip_pass, "admitted": len(admitted),
              "unknown_demoted": sum(1 for x in preferred
                                     if not verdicts.get(x[3]["IP"])),
-             "pool": len(pool_names), "pinned": pinned["ip"]}
-    return blocks, pool_names, pinned["name"], stats
+             "pool": len(pool_names), "pinned": ",".join(p["ip"] for p in new_pins)}
+    return blocks, pool_names, [p["name"] for p in new_pins], stats
 
 
 
@@ -936,9 +959,9 @@ def run(args):
         if got is None:
             log("WARN: country %s produced no pool this round" % country)
             continue
-        blocks, names, pin_name, stats = got
+        blocks, names, pin_names, stats = got
         pref_by_country[country] = (blocks, names)
-        pins[country] = pin_name
+        pins[country] = pin_names
         all_stats[country] = stats
     if not pref_by_country:
         log("ERROR: no country produced a pool; keeping previous config")
@@ -976,13 +999,13 @@ def run(args):
                          args.ss_password, "gateway")
     pin_pws = {}
     for country in pins:
-        # first country keeps the legacy password file so existing
-        # clients keep working across the v0.4 upgrade
-        fname = ("sspass-pinned.txt" if country == COUNTRIES[0]
-                 else "sspass-pinned-%s.txt" % country.lower())
-        explicit = args.pin_password if country == COUNTRIES[0] else None
-        pin_pws[country] = get_password(os.path.join(DIR, fname),
-                                        explicit, "pinned-%s" % country)
+        for idx in range(len(pins[country])):
+            # first pin of first country keeps the legacy password file
+            explicit = (args.pin_password
+                        if country == COUNTRIES[0] and idx == 0 else None)
+            pin_pws[(country, idx)] = get_password(
+                os.path.join(DIR, _pin_pw_file(country, idx)),
+                explicit, "pinned-%s%d" % (country, idx + 1))
     ur_block = ur_pw = None
     if UR_URL:
         status, detail = bc.check_ur_exit(UR_URL)
@@ -1009,7 +1032,7 @@ def run(args):
             if args.ss_password:
                 save_explicit_password(os.path.join(DIR, "sspass.txt"),
                                        args.ss_password)
-            if args.pin_password and COUNTRIES[0] in pin_pws:
+            if args.pin_password and (COUNTRIES[0], 0) in pin_pws:
                 save_explicit_password(
                     os.path.join(DIR, "sspass-pinned.txt"),
                     args.pin_password)
@@ -1027,9 +1050,11 @@ def run(args):
         state["pinned"] = legacy_snapshot
     else:
         # keep legacy "pinned" pointing at first country's pin
-        first_pin = state.get("pinned_by_country", {}).get(COUNTRIES[0])
-        if first_pin:
-            state["pinned"] = first_pin
+        first_pins = state.get("pinned_by_country", {}).get(COUNTRIES[0])
+        if isinstance(first_pins, list) and first_pins:
+            state["pinned"] = first_pins[0]
+        elif isinstance(first_pins, dict):
+            state["pinned"] = first_pins
     save_state(state)
     for country, stats in all_stats.items():
         log("pool[%s]: %s" % (country,
@@ -1045,7 +1070,7 @@ def run(args):
 def main():
     global DIR, STATE_PATH, LOG_PATH, CONFIG, NEWCFG, STD_POOL
     global MIHOMO, SERVICE, COUNTRIES, TOP_N, CONCURRENCY, TEST_TIMEOUT
-    global SS_PORT, PIN_PORT, PIN_PORTS, PUBLIC_HOST, NO_RESTART
+    global SS_PORT, PIN_PORT, PIN_PORTS, PIN_COUNT, PUBLIC_HOST, NO_RESTART
     global UR_URL, UR_PORT
     ap = argparse.ArgumentParser(
         description="Harvest-tested VPN Gate pool builder for a Mihomo "
@@ -1095,6 +1120,9 @@ def main():
                          "(default: 2055)")
     ap.add_argument("--no-ur", action="store_true",
                     help="ignore any UR proxy config (env/file)")
+    ap.add_argument("--pin-count", type=int,
+                    default=int(os.environ.get("PIN_COUNT", "3")),
+                    help="pinned entries per country (default: 3)")
     ap.add_argument("--top-n", type=int, default=8,
                     help="preferred pool size per country (default: 8)")
     ap.add_argument("--concurrency", type=int, default=4,
@@ -1132,7 +1160,17 @@ def main():
             return 1
     else:
         ports = [PIN_PORT + i for i in range(len(COUNTRIES))]
-    PIN_PORTS = dict(zip(COUNTRIES, ports))
+    PIN_COUNT = max(1, args.pin_count)
+    PIN_PORTS = {}
+    next_port = max(ports) + 1
+    for ci, country in enumerate(COUNTRIES):
+        for idx in range(PIN_COUNT):
+            if idx == 0:
+                PIN_PORTS[(country, idx)] = ports[ci]
+            else:
+                PIN_PORTS[(country, idx)] = next_port
+                next_port += 1
+    ports = sorted(PIN_PORTS.values())
     UR_PORT = args.ur_port
     UR_URL = None if args.no_ur else bc.load_ur_proxy(
         None, args.ur_proxy_file, os.path.join(DIR, "ur-proxy.txt"))

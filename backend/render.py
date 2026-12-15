@@ -23,7 +23,11 @@ SINGBOX_CORE_VER_RE = re.compile(r"sing-box[/\s]+(\d+)\.(\d+)", re.IGNORECASE)
 VPNGATE_ENTRIES: tuple[dict[str, Any], ...] = (
     {"tag": "jp_auto", "name": "日韩家宽-自动池", "port": 2053},
     {"tag": "jp_pin", "name": "日本家宽-钉死", "port": 2054},
+    {"tag": "jp_pin2", "name": "日本家宽-钉死2", "port": 2056},
+    {"tag": "jp_pin3", "name": "日本家宽-钉死3", "port": 2057},
     {"tag": "kr_pin", "name": "韩国家宽-钉死", "port": 2055},
+    {"tag": "kr_pin2", "name": "韩国家宽-钉死2", "port": 2058},
+    {"tag": "kr_pin3", "name": "韩国家宽-钉死3", "port": 2059},
 )
 
 
