@@ -340,7 +340,8 @@ def urltest_group(name, members, indent_list=True):
              "    type: url-test",
              "    url: \"https://1.1.1.1/cdn-cgi/trace\"",
              "    expected-status: 200",
-             "    interval: 180",
+             "    interval: 60",
+             "    timeout: 15000",
              "    tolerance: 80",
              "    lazy: false",
              "    proxies:"]
@@ -353,7 +354,8 @@ def _fallback_group(name, members):
              "    type: fallback",
              "    url: \"https://1.1.1.1/cdn-cgi/trace\"",
              "    expected-status: 200",
-             "    interval: 180",
+             "    interval: 60",
+             "    timeout: 15000",
              "    lazy: false",
              "    proxies:"]
     lines += ["      - \"%s\"" % m for m in members]
@@ -390,7 +392,23 @@ def build_gateway_config(pref_by_country, backup_blocks, backup_names,
     # the REJECT _fallback_group appends. Per-country groups and pinned
     # groups never carry UR -- pinned work must not drift IP.
     ur_tail = [bc.UR_PROXY_NAME] if ur_block else []
-    if len(COUNTRIES) == 1:
+    # Auto entry rides the pinned groups (already health-checked and
+    # redialed every 60s) instead of url-testing the whole pool: idle
+    # OpenVPN tunnels get EOF-dropped by volunteers within ~1min, so a
+    # 16-node url-test mostly measures dead tunnels and the auto entry
+    # ends up dialing a corpse. Fallback over pins = first alive pin.
+    pin_nodes = [n for c in COUNTRIES for n in (pins.get(c) or []) if n]
+    if pin_nodes:
+        # select group over the pin nodes, switched by the entrypoint
+        # watchdog via the controller API. url-test/fallback are
+        # unusable here (verified via controller API 2026-12-16): a
+        # dead OpenVPN member records delay=0, url-test keeps it as
+        # "fastest", and fallback never advances past it either.
+        sel_auto = ["  - name: \"自动切换\"", "    type: select",
+                    "    proxies:"]
+        sel_auto += ["      - \"%s\"" % n for n in pin_nodes + ur_tail]
+        groups.append("\n".join(sel_auto))
+    elif len(COUNTRIES) == 1:
         members = ["优选"] + (["备胎组"] if backup_names else []) + ur_tail
         groups.append(_fallback_group("自动切换", members))
     elif auto_country_groups:
@@ -442,7 +460,7 @@ def build_gateway_config(pref_by_country, backup_blocks, backup_names,
                       "    password: \"%s\"" % ur_pw,
                       "    udp: false",
                       "    proxy: \"%s\"" % bc.UR_PROXY_NAME]
-    return ("mixed-port: 7890\nallow-lan: false\nmode: rule\n"
+    return ("mixed-port: 7890\nexternal-controller: 127.0.0.1:9091\nallow-lan: false\nmode: rule\n"
             "log-level: info\nipv6: false\n" + GW_DNS + "\nproxies:\n"
             + "\n".join(pref_blocks_all + backup_blocks
                          + ([ur_block] if ur_block else []))
@@ -517,7 +535,7 @@ def ss_link(name, pw, port):
     return "ss://%s@%s:%d#%s" % (enc, PUBLIC_HOST, port, quote(name))
 
 
-GW_DNS = 'dns:\n  enable: true\n  listen: 127.0.0.1:1053\n  ipv6: false\n  enhanced-mode: redir-host\n  nameserver:\n    - https://8.8.8.8/dns-query#自动切换\n    - https://1.1.1.1/dns-query#自动切换\n  proxy-server-nameserver:\n    - 223.5.5.5\n    - 8.8.8.8\n  default-nameserver:\n    - 223.5.5.5\n'
+GW_DNS = 'dns:\n  enable: true\n  listen: 127.0.0.1:1053\n  ipv6: false\n  enhanced-mode: redir-host\n  nameserver:\n    - https://1.1.1.1/dns-query\n    - https://8.8.8.8/dns-query\n  proxy-server-nameserver:\n    - 223.5.5.5\n    - 8.8.8.8\n  default-nameserver:\n    - 223.5.5.5\n'
 
 CL_DNS = 'dns:\n  enable: true\n  ipv6: false\n  enhanced-mode: fake-ip\n  fake-ip-range: 198.18.0.1/16\n  nameserver:\n    - https://8.8.8.8/dns-query#节点选择\n    - https://1.1.1.1/dns-query#节点选择\n  default-nameserver:\n    - 223.5.5.5\n'
 

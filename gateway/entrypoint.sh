@@ -19,6 +19,7 @@ while [ ! -f "$DIR/config.yaml" ]; do
 done
 /opt/vpngate-gw/mihomo -d "$DIR" -f "$DIR/config.yaml" &
 MIHOMO_PID=$!
+python3 /opt/vpngate-gw/auto_watchdog.py &
 trap 'kill "$MIHOMO_PID" 2>/dev/null; exit 0' TERM INT
 while sleep 1800; do
   if harvest; then
