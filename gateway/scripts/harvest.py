@@ -638,8 +638,15 @@ def mihomo_path_test(r, country):
     proc = subprocess.Popen([MIHOMO, "-d", d, "-f", cfg],
                             stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
+    def _curl(url, max_time=25):
+        return subprocess.run(
+            ["curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}",
+             "--max-time", str(max_time), "-x",
+             "http://127.0.0.1:%d" % port, url],
+            capture_output=True, text=True, timeout=max_time + 5)
     try:
         time.sleep(2)
+        seen = ""
         for _ in range(2):
             try:
                 # HTTPS on purpose: the request travels through the
@@ -651,13 +658,27 @@ def mihomo_path_test(r, country):
                      "https://api.ipify.org"],
                     capture_output=True, text=True, timeout=30)
                 seen = out.stdout.strip()
-                if seen == r["IP"]:
-                    return True
                 if seen:
-                    return _exit_ok(seen, country)
+                    break
             except Exception:
                 pass
             time.sleep(2)
+        if not seen:
+            return False
+        if seen != r["IP"] and not _exit_ok(seen, country):
+            return False
+        # Sustained-forwarding check (2026-12-16): a single request
+        # passes nodes that stop forwarding minutes later. Require
+        # two more spaced requests and a 256KB download, all through
+        # the tunnel, before the node may be pinned.
+        for _ in range(2):
+            time.sleep(5)
+            if _curl("https://1.1.1.1/cdn-cgi/trace").stdout.strip() != "200":
+                return False
+        dl = _curl("https://speed.cloudflare.com/__down?bytes=262144",
+                   max_time=30)
+        return dl.stdout.strip() == "200"
+    except Exception:
         return False
     finally:
         try:
@@ -826,11 +847,32 @@ def harvest_country(raw, country, state):
         % (len(alive_ips), len(cand),
            json.dumps(dead_reasons, ensure_ascii=False)))
 
+    # Watchdog feedback (2026-12-16): nodes the auto-pool watchdog
+    # real-tested dead in the last 24h are demoted below clean nodes
+    # regardless of alive_count seniority, and a pin with 2+ recent
+    # failures is replaced instead of kept.
+    fail_counts = {}
+    try:
+        with open(os.path.join(DIR, "node_failures.json")) as f:
+            raw_fail = json.load(f)
+        cutoff = time.time() - 86400
+        name_to_ip = {node_name(x[3], country): x[3]["IP"] for x in cand}
+        for nm, stamps in raw_fail.items():
+            ip = name_to_ip.get(nm)
+            if ip:
+                fail_counts[ip] = sum(1 for t in stamps if t > cutoff)
+    except Exception:
+        pass
+    if any(fail_counts.values()):
+        log("watchdog failures (24h) [%s]: %s" % (country, fail_counts))
+
     def _admit_key(item):
         (_, _, _, r) = item
         v = verdicts.get(r["IP"])
         tier = 0 if (v and not v["proxy"]) else 1
         return (tier,
+                1 if fail_counts.get(r["IP"], 0) >= 2 else 0,
+                fail_counts.get(r["IP"], 0),
                 -int(nodes_state.get(r["IP"], {}).get("alive_count", 0)),
                 -item[0])
 
@@ -875,6 +917,8 @@ def harvest_country(raw, country, state):
                 switch_reason = results[pip][1]
             elif not verdicts.get(pip) or verdicts[pip]["hosting"]:
                 switch_reason = "no-longer-admitted"
+            elif fail_counts.get(pip, 0) >= 2:
+                switch_reason = "watchdog-failures"
         else:
             switch_reason = "initial"
         cands = []

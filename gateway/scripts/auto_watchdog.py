@@ -10,6 +10,7 @@ an actual HTTPS request through the tunnel -- and moves the group
 to the first member that passes.
 """
 import json
+import os
 import time
 import urllib.parse
 import urllib.request
@@ -33,6 +34,30 @@ def delay_ok(name):
         return False
 
 
+FAIL_FILE = "/data/node_failures.json"
+
+
+def record_failure(name):
+    """Feed real-test failures back to harvest selection: nodes with
+    2+ failures in 24h get demoted / unpinned next harvest."""
+    try:
+        data = {}
+        if os.path.exists(FAIL_FILE):
+            with open(FAIL_FILE) as f:
+                data = json.load(f)
+        cutoff = time.time() - 86400
+        data = {k: [t for t in v if t > cutoff]
+                for k, v in data.items()}
+        data = {k: v for k, v in data.items() if v}
+        data.setdefault(name, []).append(time.time())
+        tmp = FAIL_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, FAIL_FILE)
+    except Exception as e:
+        print(f"auto watchdog: record_failure {e}", flush=True)
+
+
 def switch(name):
     req = urllib.request.Request(
         API + "/proxies/" + urllib.parse.quote(GROUP),
@@ -49,6 +74,7 @@ def main():
             members = group.get("all") or []
             now = group.get("now")
             if members and now and not delay_ok(now):
+                record_failure(now)
                 for m in members:
                     if m != now and delay_ok(m):
                         switch(m)
